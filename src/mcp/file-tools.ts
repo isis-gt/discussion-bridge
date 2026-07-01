@@ -1,5 +1,5 @@
-import { type Dirent, readFileSync, readdirSync, statSync } from "node:fs"
-import { basename, join, relative, resolve } from "node:path"
+import { type Dirent, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { ToolSpec } from "../providers/openai-compatible.js"
 
 export const FILE_TOOLS: readonly ToolSpec[] = [
@@ -69,16 +69,46 @@ function isIgnored(name: string): boolean {
   return IGNORED_PATTERNS.some((re) => re.test(name))
 }
 
+function isIgnoredPath(relPath: string): boolean {
+  return relPath
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .some((segment) => isIgnored(segment))
+}
+
 const MAX_FILE_SIZE = 50_000
 const MAX_SEARCH_RESULTS = 20
 
+function isInsideRoot(root: string, target: string): boolean {
+  const rel = relative(root, target)
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
+}
+
+function realRelativePath(root: string, target: string): string {
+  return relative(root, target).split(sep).join("/")
+}
+
 function safeResolve(projectRoot: string, relPath: string): string {
-  const root = resolve(projectRoot)
+  if (isIgnoredPath(relPath)) {
+    throw new Error(`${relPath} is a sensitive path, access denied`)
+  }
+
+  const root = realpathSync(resolve(projectRoot))
   const target = resolve(join(root, relPath))
-  if (!target.startsWith(root)) {
+  if (!isInsideRoot(root, target)) {
     throw new Error(`Path escapes project root: ${relPath}`)
   }
-  return target
+
+  const realTarget = realpathSync(target)
+  if (!isInsideRoot(root, realTarget)) {
+    throw new Error(`Path escapes project root: ${relPath}`)
+  }
+  const realRelPath = realRelativePath(root, realTarget)
+  if (isIgnoredPath(realRelPath)) {
+    throw new Error(`${relPath} resolves to a sensitive path, access denied`)
+  }
+
+  return realTarget
 }
 
 export function executeFileTool(
@@ -103,7 +133,6 @@ export function executeFileTool(
 function readFile(args: Record<string, unknown>, projectRoot: string): string {
   const relPath = String(args["path"] ?? "")
   if (!relPath) return "Error: path is required"
-  if (isIgnored(basename(relPath))) return `Error: ${relPath} is a sensitive file, access denied`
 
   try {
     const fullPath = safeResolve(projectRoot, relPath)
@@ -124,12 +153,12 @@ function readFile(args: Record<string, unknown>, projectRoot: string): string {
 
 function listAllFiles(projectRoot: string): string {
   const results: string[] = []
-  const root = resolve(projectRoot)
-  collectFiles(root, "", results)
+  const root = realpathSync(resolve(projectRoot))
+  collectFiles(root, "", results, root)
   return `--- 全部文件 (${results.length}) ---\n${results.sort().join("\n")}`
 }
 
-function collectFiles(dir: string, prefix: string, results: string[]): void {
+function collectFiles(dir: string, prefix: string, results: string[], projectRoot: string): void {
   let entries: readonly Dirent[]
   try {
     entries = readdirSync(dir, { withFileTypes: true })
@@ -139,8 +168,18 @@ function collectFiles(dir: string, prefix: string, results: string[]): void {
   for (const entry of entries) {
     if (isIgnored(entry.name)) continue
     const relPath = prefix ? `${prefix}/${entry.name}` : entry.name
+    const fullPath = join(dir, entry.name)
+    let realPath: string
+    try {
+      realPath = realpathSync(fullPath)
+    } catch {
+      continue
+    }
+    if (!isInsideRoot(projectRoot, realPath)) continue
+    const realRelPath = realRelativePath(projectRoot, realPath)
+    if (isIgnoredPath(realRelPath)) continue
     if (entry.isDirectory()) {
-      collectFiles(join(dir, entry.name), relPath, results)
+      collectFiles(realPath, relPath, results, projectRoot)
     } else if (entry.isFile()) {
       results.push(relPath)
     }
@@ -170,14 +209,45 @@ function searchFiles(args: Record<string, unknown>, projectRoot: string): string
 
   try {
     const fullPath = safeResolve(projectRoot, searchPath)
+    const stat = statSync(fullPath)
     const results: string[] = []
-    searchRecursive(fullPath, pattern, results, projectRoot)
+    if (stat.isDirectory()) {
+      searchRecursive(fullPath, pattern, results, realpathSync(resolve(projectRoot)))
+    } else if (stat.isFile()) {
+      searchFile(fullPath, pattern, results, realpathSync(resolve(projectRoot)))
+    }
     if (results.length === 0) {
       return `No files matching "${pattern}" found in ${searchPath}`
     }
     return results.slice(0, MAX_SEARCH_RESULTS).join("\n")
   } catch (e) {
     return `Error searching: ${e instanceof Error ? e.message : String(e)}`
+  }
+}
+
+function searchFile(
+  fullPath: string,
+  pattern: string,
+  results: string[],
+  projectRoot: string,
+): void {
+  if (results.length >= MAX_SEARCH_RESULTS) return
+  try {
+    const realPath = realpathSync(fullPath)
+    if (!isInsideRoot(projectRoot, realPath)) return
+    const realRelPath = realRelativePath(projectRoot, realPath)
+    if (isIgnoredPath(realRelPath)) return
+    const stat = statSync(realPath)
+    if (stat.size > MAX_FILE_SIZE || !stat.isFile()) return
+    const content = readFileSync(realPath, "utf-8")
+    if (content.includes(pattern)) {
+      const rel = relative(projectRoot, realPath).split(sep).join("/")
+      const lineNum = content.indexOf(pattern)
+      const line = content.slice(0, lineNum).split("\n").length
+      results.push(`${rel}:${line}`)
+    }
+  } catch {
+    // skip unreadable files
   }
 }
 
@@ -197,22 +267,19 @@ function searchRecursive(
   for (const entry of entries) {
     if (isIgnored(entry.name)) continue
     const fullPath = join(dir, entry.name)
+    let realPath: string
+    try {
+      realPath = realpathSync(fullPath)
+    } catch {
+      continue
+    }
+    if (!isInsideRoot(projectRoot, realPath)) continue
+    const realRelPath = realRelativePath(projectRoot, realPath)
+    if (isIgnoredPath(realRelPath)) continue
     if (entry.isDirectory()) {
-      searchRecursive(fullPath, pattern, results, projectRoot)
+      searchRecursive(realPath, pattern, results, projectRoot)
     } else if (entry.isFile()) {
-      try {
-        const stat = statSync(fullPath)
-        if (stat.size > MAX_FILE_SIZE) continue
-        const content = readFileSync(fullPath, "utf-8")
-        if (content.includes(pattern)) {
-          const rel = relative(projectRoot, fullPath)
-          const lineNum = content.indexOf(pattern)
-          const line = content.slice(0, lineNum).split("\n").length
-          results.push(`${rel}:${line}`)
-        }
-      } catch {
-        // skip unreadable files
-      }
+      searchFile(realPath, pattern, results, projectRoot)
     }
   }
 }
