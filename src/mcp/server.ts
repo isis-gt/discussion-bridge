@@ -16,18 +16,24 @@ import {
   buildOpeningUserMessage,
   buildOpponentSystemPrompt,
 } from "./prompts.js"
-import { SessionStore } from "./session.js"
+import { type DiscussionMode, SessionStore } from "./session.js"
 
 const store = new SessionStore()
+const discussionModes = [
+  "peer",
+  "socratic",
+  "adversarial",
+] as const satisfies readonly DiscussionMode[]
 const MAX_TOOL_ITERATIONS = 15
 
-async function chatWithFileAccess(
+async function chatWithOptionalFileAccess(
   messages: ChatMessage[],
   projectRoot: string | undefined,
   temperature: number,
+  allowTools = true,
 ): Promise<string> {
   const opponent = getOpponentProvider()
-  const tools = projectRoot ? FILE_TOOLS : undefined
+  const tools = allowTools && projectRoot ? FILE_TOOLS : undefined
 
   for (let i = 0; i < MAX_TOOL_ITERATIONS; i++) {
     const result: ChatResult = await opponent.chat({
@@ -38,6 +44,10 @@ async function chatWithFileAccess(
     })
 
     if (result.toolCalls.length === 0) {
+      return result.text
+    }
+
+    if (!allowTools && result.toolCalls.length > 0) {
       return result.text
     }
 
@@ -81,7 +91,7 @@ function archiveDiscussion(
   const filename = `${date}-${slug}.md`
 
   const archive = [
-    `# 讨论存档：${topic}`,
+    `# 同侪讨论存档：${topic}`,
     "",
     `**日期**: ${new Date().toISOString()}`,
     `**Session**: ${sessionId}`,
@@ -90,11 +100,11 @@ function archiveDiscussion(
     "",
     "## 完整对话",
     "",
-    ...messages.map((m) => `### ${m.role === "main" ? "主agent" : "对手 AI"}\n\n${m.content}`),
+    ...messages.map((m) => `### ${m.role === "main" ? "主agent" : "同侪 AI"}\n\n${m.content}`),
     "",
     "---",
     "",
-    "## 总结",
+    "## 决策备忘录",
     "",
     conclusion,
     "",
@@ -114,27 +124,33 @@ const server = new McpServer(
 
 server.tool(
   "discuss_start",
-  "开始一场技术讨论。主agent（你）提出方案或观点，对手AI进行审查和质疑。提供 projectRoot 后对手会自主读取项目文件获取一手信息，不会依赖你的描述。返回对手的第一轮回应和 sessionId。",
+  "开始一场技术同侪讨论。主agent（你）提出方案或观点，同侪 AI 进行核对、追问或压力测试。提供 projectRoot 后同侪 AI 会自主读取项目文件获取一手信息，不会依赖你的描述。返回同侪 AI 的第一轮回应、sessionId 和 state。",
   {
     topic: z.string().describe("议题：一句话描述这次讨论要解决什么问题"),
     opening: z.string().describe("主agent的开场陈述：你的方案、观点、或问题"),
     projectRoot: z
       .string()
       .optional()
-      .describe("项目根目录路径。提供后对手AI会自主读取项目文件，基于真实代码而非你的描述来审查"),
+      .describe("项目根目录路径。提供后同侪 AI 会自主读取项目文件，基于真实代码而非你的描述来核对"),
+    mode: z
+      .enum(discussionModes)
+      .optional()
+      .describe(
+        "讨论模式：peer 默认同侪推敲；socratic 延迟不稳共识并重构问题；adversarial 对具体计划做压力测试",
+      ),
   },
   async (args) => {
-    const session = store.create(args.topic, args.projectRoot)
+    const session = store.create(args.topic, args.projectRoot, undefined, args.mode)
     try {
-      const systemPrompt = buildOpponentSystemPrompt(args.topic, session.projectRoot)
-      const userMessage = buildOpeningUserMessage(args.opening)
+      const systemPrompt = buildOpponentSystemPrompt(args.topic, session.projectRoot, session.mode)
+      const userMessage = buildOpeningUserMessage(args.opening, session.mode)
 
       session.opponentMessages = [
         { role: "system", content: systemPrompt },
         { role: "user", content: userMessage },
       ]
 
-      const responseText = await chatWithFileAccess(
+      const responseText = await chatWithOptionalFileAccess(
         session.opponentMessages,
         session.projectRoot,
         0.5,
@@ -152,6 +168,7 @@ server.tool(
                 sessionId: session.id,
                 round: 1,
                 remainingRounds: session.maxRounds - 1,
+                state: store.getState(session.id),
                 opponentResponse: responseText,
               },
               null,
@@ -176,7 +193,7 @@ server.tool(
 
 server.tool(
   "discuss_respond",
-  "回应对手AI的质疑或追问，继续讨论。每次调用 = 一轮对话。到达最大轮数后需调用 discuss_conclude 收束。",
+  "回应同侪 AI 的追问、核对或压力测试，继续讨论。每次调用 = 一轮对话。到达最大轮数后需调用 discuss_conclude 收束为决策备忘录。",
   {
     sessionId: z.string().describe("讨论 session ID（由 discuss_start 返回）"),
     response: z.string().describe("主agent的回应：反驳、澄清、修正方案等"),
@@ -195,17 +212,17 @@ server.tool(
           content: [
             {
               type: "text" as const,
-              text: "Error: Max rounds reached. Use discuss_conclude to get summary.",
+              text: "Error: Max rounds reached. Use discuss_conclude to get a decision memo.",
             },
           ],
           isError: true,
         }
       }
 
-      const userMessage = buildContinuationUserMessage(args.response)
+      const userMessage = buildContinuationUserMessage(args.response, session.mode)
       session.opponentMessages.push({ role: "user", content: userMessage })
 
-      const responseText = await chatWithFileAccess(
+      const responseText = await chatWithOptionalFileAccess(
         session.opponentMessages,
         session.projectRoot,
         0.5,
@@ -217,15 +234,18 @@ server.tool(
       const newRound = store.getRoundCount(args.sessionId)
       const remaining = session.maxRounds - newRound
 
+      const state = store.getState(args.sessionId)
+
       return {
         content: [
           {
             type: "text" as const,
             text: JSON.stringify(
               {
-                round: newRound,
-                remainingRounds: remaining,
-                shouldConclude: remaining <= 0,
+                round: state?.round ?? newRound,
+                remainingRounds: state?.remainingRounds ?? remaining,
+                shouldConclude: state?.shouldConclude ?? remaining <= 0,
+                state,
                 opponentResponse: responseText,
               },
               null,
@@ -245,11 +265,35 @@ server.tool(
   },
 )
 
-// ── Tool 3: discuss_conclude ──────────────────────────────
+server.tool(
+  "discuss_state",
+  "读取一场同侪讨论的当前状态。只返回内存中的轮次、剩余轮数和决策备忘录骨架字段；不会调用同侪 AI、文件工具或写入讨论存档。",
+  {
+    sessionId: z.string().describe("讨论 session ID（由 discuss_start 返回）"),
+  },
+  async (args) => {
+    const state = store.getState(args.sessionId)
+    if (!state) {
+      return {
+        content: [{ type: "text" as const, text: "Error: Session not found" }],
+        isError: true,
+      }
+    }
+
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify({ state }, null, 2),
+        },
+      ],
+    }
+  },
+)
 
 server.tool(
   "discuss_conclude",
-  "结束讨论并获取总结。对手AI会总结：发现的问题、已解决的、仍有分歧的、是否需要修改方案、未触及的风险。讨论记录自动存档到 .discussion-logs/ 目录。",
+  "结束同侪讨论并请求同侪 AI 输出决策备忘录，保留共识、分歧、开放问题、下一步最小行动和需要用户裁决的事项。讨论记录自动存档到 .discussion-logs/ 目录。",
   {
     sessionId: z.string().describe("讨论 session ID"),
   },
@@ -263,13 +307,14 @@ server.tool(
         }
       }
 
-      const userMessage = buildConclusionPrompt()
+      const userMessage = buildConclusionPrompt(session.mode)
       session.opponentMessages.push({ role: "user", content: userMessage })
 
-      const responseText = await chatWithFileAccess(
+      const responseText = await chatWithOptionalFileAccess(
         session.opponentMessages,
         session.projectRoot,
         0.3,
+        false,
       )
 
       const archivePath = archiveDiscussion(
