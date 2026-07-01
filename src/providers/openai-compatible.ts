@@ -300,6 +300,16 @@ export function glmProvider(apiKey: string, model: string): OpenAICompatibleProv
   })
 }
 
+export function volcengineProvider(apiKey: string, model: string): OpenAICompatibleProvider {
+  return new OpenAICompatibleProvider({
+    apiKey,
+    model,
+    baseURL: "https://ark.cn-beijing.volces.com/api/coding/v3",
+    providerName: "volcengine",
+    timeoutMs: 180_000,
+  })
+}
+
 type ProviderFactory = (apiKey: string, model: string) => OpenAICompatibleProvider
 
 const PROVIDER_CONFIGS: Readonly<
@@ -311,6 +321,11 @@ const PROVIDER_CONFIGS: Readonly<
     defaultModel: "deepseek-chat",
   },
   glm: { factory: glmProvider, apiKeyEnv: "GLM_API_KEY", defaultModel: "glm-4-flash" },
+  volcengine: {
+    factory: volcengineProvider,
+    apiKeyEnv: "VOLCENGINE_API_KEY",
+    defaultModel: "kimi-k2.7-code",
+  },
 }
 
 export function getOpponentProvider(): OpenAICompatibleProvider {
