@@ -99,27 +99,30 @@ pnpm build
 
 ### 2. Configure peer provider
 
-Choose which LLM acts as the peer. Set environment variables with placeholder values only.
+discussion-bridge supports two API formats. Pick the one your LLM endpoint speaks.
 
-**DeepSeek** (default):
+**OpenAI-compatible** (most providers: OpenAI, DeepSeek, GLM, Volcengine ark, OpenRouter, etc.):
 
 ```bash
-export OPPONENT_PROVIDER=deepseek
-export DEEPSEEK_API_KEY=your-key-here
-export DEEPSEEK_MODEL=deepseek-chat   # optional, defaults to deepseek-chat
+export OPPONENT_PROVIDER=<provider-name>       # deepseek | glm | volcengine | anthropic
+export <PROVIDER>_API_KEY=your-key-here
+export <PROVIDER>_MODEL=your-model             # optional
 ```
 
-**GLM** (Zhipu):
+**Anthropic-compatible** (Anthropic Claude, or any endpoint exposing the Messages API):
 
 ```bash
-export OPPONENT_PROVIDER=glm
-export GLM_API_KEY=your-key-here
-export GLM_MODEL=glm-4-flash          # optional, defaults to glm-4-flash
+export OPPONENT_PROVIDER=anthropic
+export ANTHROPIC_API_KEY=your-key-here
+export ANTHROPIC_BASE_URL=https://api.anthropic.com   # override for Anthropic-compatible gateways
+export ANTHROPIC_MODEL=claude-sonnet-4-20250514       # optional
 ```
 
 ### 3. Connect to your MCP client
 
-Add this to your MCP client config, for example `~/.config/opencode/opencode.json`:
+discussion-bridge is a standard MCP server — it works with **any MCP-compatible client**: opencode, Claude Desktop, Cursor, Cline, Continue, and others. The config shape varies slightly per client; the common parts are `command`, `args`, and `env`.
+
+**opencode** (`~/.config/opencode/opencode.json`):
 
 ```json
 {
@@ -128,9 +131,10 @@ Add this to your MCP client config, for example `~/.config/opencode/opencode.jso
       "type": "local",
       "command": ["node", "/path/to/discussion-bridge/dist/mcp/server.js"],
       "environment": {
-        "OPPONENT_PROVIDER": "deepseek",
-        "DEEPSEEK_API_KEY": "your-key-here",
-        "DEEPSEEK_MODEL": "deepseek-chat"
+        "OPPONENT_PROVIDER": "anthropic",
+        "ANTHROPIC_API_KEY": "your-key-here",
+        "ANTHROPIC_BASE_URL": "https://your-anthropic-compatible-endpoint",
+        "ANTHROPIC_MODEL": "your-model"
       },
       "enabled": true,
       "timeout": 180000
@@ -138,6 +142,25 @@ Add this to your MCP client config, for example `~/.config/opencode/opencode.jso
   }
 }
 ```
+
+**Claude Desktop** (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "discussion-bridge": {
+      "command": "node",
+      "args": ["/path/to/discussion-bridge/dist/mcp/server.js"],
+      "env": {
+        "OPPONENT_PROVIDER": "anthropic",
+        "ANTHROPIC_API_KEY": "your-key-here"
+      }
+    }
+  }
+}
+```
+
+**Cursor / Cline / Continue** — use the same `command` + `args` + `env` shape, consult each client's MCP config docs for the exact file location.
 
 ## For the main agent
 
@@ -219,17 +242,17 @@ The memo should describe consensus, disagreements, open questions, next minimal 
 
 ## Known limitations
 
-- **Session is in-memory only.** Discussion sessions live in the MCP server process memory. As long as the MCP client (e.g. opencode) keeps the server subprocess alive, sessions persist across tool calls within the same session. But if the server process restarts, crashes, or the client disconnects, all active sessions are lost. There is no crash recovery or cross-restart persistence yet. Concluded discussions are still archived to `.discussion-logs/`.
+- **Session is in-memory only.** Discussion sessions live in the MCP server process memory. As long as the MCP client keeps the server subprocess alive, sessions persist across tool calls within the same session. But if the server process restarts, crashes, or the client disconnects, all active sessions are lost. There is no crash recovery or cross-restart persistence yet. Concluded discussions are still archived to `.discussion-logs/`.
 - **`discuss_state` exposes only mechanical progress.** It returns round count, remaining rounds, mode, raw message history, and whether to conclude. It does not produce structured consensus/disagreement/open-question fields — those only appear in the `discuss_conclude` decision memo.
 - **No mid-session mode switching.** The mode is chosen at `discuss_start` and persists. The peer may suggest a different mode, but switching requires starting a new session.
-- **Provider scope.** Only OpenAI-compatible providers are supported (DeepSeek, GLM, Volcengine ark). Anthropic Claude and Google Gemini need separate adapters and are not yet supported.
+- **Provider scope.** Two API formats are supported: OpenAI-compatible (Chat Completions) and Anthropic-compatible (Messages API). Google Gemini's native API is not yet supported (use an OpenAI-compatible Gemini gateway if needed).
 
 ## Requirements
 
 - Node.js >= 20
 - pnpm
-- An OpenAI-compatible API key for DeepSeek or GLM by default
-- An MCP client such as opencode or Claude Desktop
+- An API key for an OpenAI-compatible or Anthropic-compatible LLM endpoint
+- Any MCP-compatible client (opencode, Claude Desktop, Cursor, Cline, Continue, etc.)
 
 ## Development
 
@@ -245,20 +268,20 @@ pnpm mcp            # run MCP server directly
 
 ## Adding a provider
 
-If your LLM has an OpenAI-compatible API, add it in `src/providers/openai-compatible.ts`:
+discussion-bridge ships with two provider formats. Each is a config-table entry plus a factory function.
 
-1. Write a factory function, like `deepseekProvider`.
-2. Add an entry to `PROVIDER_CONFIGS`.
+**OpenAI-compatible** — add in `src/providers/openai-compatible.ts`:
 
 ```typescript
 const PROVIDER_CONFIGS = {
-  deepseek: { factory: deepseekProvider, apiKeyEnv: "DEEPSEEK_API_KEY", defaultModel: "deepseek-chat" },
-  glm: { factory: glmProvider, apiKeyEnv: "GLM_API_KEY", defaultModel: "glm-4-flash" },
+  // existing entries...
   yourprovider: { factory: yourProvider, apiKeyEnv: "YOUR_API_KEY", defaultModel: "your-model" },
 }
 ```
 
-No abstraction layer, no registry, just a config table entry and a factory function.
+**Anthropic-compatible** — already handled by the `anthropic` entry. To point at a different Anthropic-compatible gateway, set `ANTHROPIC_BASE_URL` instead of adding code.
+
+No abstraction layer beyond the `Provider` interface, no registry — just a config table entry and a factory function.
 
 ## License
 
