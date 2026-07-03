@@ -124,19 +124,25 @@ const server = new McpServer(
 
 server.tool(
   "discuss_start",
-  "开始一场技术同侪讨论。主agent（你）提出方案或观点，同侪 AI 进行核对、追问或压力测试。提供 projectRoot 后同侪 AI 会自主读取项目文件获取一手信息，不会依赖你的描述。返回同侪 AI 的第一轮回应、sessionId 和 state。",
+  "开始一场技术同侪讨论。同侪 AI 独立审视你的方案、追问假设、暴露分歧，最后产出决策备忘录。它不是执行者，不会改代码或裁决方案。\n\n何时调用：用户明确要求「讨论/深入分析/挑战方案/帮我想想」，或用户目标模糊需要澄清，或你即将做重要技术决策想引入独立视角。\n\n不适用：单文件小修、明确 bug 修复、纯查资料、typo、纯执行任务。\n\n提供 projectRoot 后同侪 AI 会自主读取项目文件获取一手信息，不依赖你的描述。返回 sessionId、第一轮回应和当前 state。",
   {
     topic: z.string().describe("议题：一句话描述这次讨论要解决什么问题"),
-    opening: z.string().describe("主agent的开场陈述：你的方案、观点、或问题"),
+    opening: z
+      .string()
+      .describe(
+        "主agent的开场陈述：你的方案、观点、或问题。把当前判断和理由写清楚，方便同侪 AI 针对 substantive 点回应。",
+      ),
     projectRoot: z
       .string()
       .optional()
-      .describe("项目根目录路径。提供后同侪 AI 会自主读取项目文件，基于真实代码而非你的描述来核对"),
+      .describe(
+        "项目根目录路径。提供后同侪 AI 会自主读取项目文件，基于真实代码而非你的描述来核对。",
+      ),
     mode: z
       .enum(discussionModes)
       .optional()
       .describe(
-        "讨论模式：peer 默认同侪推敲；socratic 延迟不稳共识并重构问题；adversarial 对具体计划做压力测试",
+        "讨论模式，默认 peer。peer：正常技术讨论，你已有初步判断想被平级审视，触发「你觉得这个方案怎么样/和我讨论一下」。socratic：用户目标或需求还没定义清楚，或你察觉自己过早跳到方案，触发「我想做一个 X/我在想要不要/感觉哪里不对」。adversarial：已有具体方案，想主动找失败条件和风险边界，触发「挑战一下/压力测试/找漏洞/这方案有硬伤吗」。",
       ),
   },
   async (args) => {
@@ -193,10 +199,14 @@ server.tool(
 
 server.tool(
   "discuss_respond",
-  "回应同侪 AI 的追问、核对或压力测试，继续讨论。每次调用 = 一轮对话。到达最大轮数后需调用 discuss_conclude 收束为决策备忘录。",
+  "回应同侪 AI 的追问、核对或压力测试，继续讨论。每次调用 = 一轮对话。\n\n何时调用：同侪 AI 提出了你需要回应的问题或质疑，且你认为继续讨论会改变判断时调用。回应要针对它上一轮留下的焦点，不要重开新话题。\n\n何时不要调用：如果同侪 AI 已经表示可以收束、或你看 state.shouldConclude=true、或剩余内容不足以改变决策，应直接调用 discuss_conclude。",
   {
     sessionId: z.string().describe("讨论 session ID（由 discuss_start 返回）"),
-    response: z.string().describe("主agent的回应：反驳、澄清、修正方案等"),
+    response: z
+      .string()
+      .describe(
+        "主agent的回应：反驳、澄清、修正方案等。针对同侪 AI 上一轮的焦点，不要重开 mini-review。",
+      ),
   },
   async (args) => {
     try {
@@ -267,7 +277,7 @@ server.tool(
 
 server.tool(
   "discuss_state",
-  "读取一场同侪讨论的当前状态。只返回内存中的轮次、剩余轮数和决策备忘录骨架字段；不会调用同侪 AI、文件工具或写入讨论存档。",
+  "读取一场同侪讨论的当前状态。只返回内存中的轮次、剩余轮数、mode 和决策备忘录骨架字段；不会调用同侪 AI、文件工具或写入讨论存档。\n\n何时调用：你想在不产生新一轮对话的情况下查看当前讨论进度，判断是继续 respond 还是收束 conclude。例如用户问「讨论到哪了」、或你想确认 remainingRounds/shouldConclude。",
   {
     sessionId: z.string().describe("讨论 session ID（由 discuss_start 返回）"),
   },
@@ -293,7 +303,7 @@ server.tool(
 
 server.tool(
   "discuss_conclude",
-  "结束同侪讨论并请求同侪 AI 输出决策备忘录，保留共识、分歧、开放问题、下一步最小行动和需要用户裁决的事项。讨论记录自动存档到 .discussion-logs/ 目录。",
+  "结束同侪讨论并请求同侪 AI 输出决策备忘录，保留共识、分歧、开放问题、下一步最小行动和需要用户裁决的事项。讨论记录自动存档到 .discussion-logs/ 目录。\n\n何时调用：核心分歧已解决或已清晰到需要用户裁决、继续讨论只会重复、达到最大轮数、或同侪 AI 主动建议收束时。conclude 后该 session 不可继续，不暴露文件工具，只压缩已有讨论。",
   {
     sessionId: z.string().describe("讨论 session ID"),
   },

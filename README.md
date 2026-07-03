@@ -139,9 +139,22 @@ Add this to your MCP client config, for example `~/.config/opencode/opencode.jso
 }
 ```
 
+## For the main agent
+
+The main agent does not need a human to fill in the form. When a user says something like "let's discuss this deeper", "challenge my plan", or "help me think", the main agent should call `discuss_start` itself and pick the mode from the signal in the user's message:
+
+- `peer` (default) — normal technical discussion, the agent already has a judgment and wants it examined by a peer. Signals: "what do you think of this", "let's discuss", "help me look at this".
+- `socratic` — the user's goal or requirement is not defined yet, or the agent notices it jumped to a solution too early. Signals: "I want to build X", "I'm wondering whether", "something feels off".
+- `adversarial` — a concrete plan already exists and the user wants failure modes probed. Signals: "stress test this", "find holes", "does this plan have a hard flaw".
+
+Do not call discussion-bridge for single-file fixes, known bug fixes, pure lookups, or typos.
+
+After `discuss_start` returns a `sessionId`, read the peer's first response and the `state`. Decide per round: call `discuss_respond` to continue, `discuss_state` to check progress without a new round, or `discuss_conclude` when the disagreement is resolved or clearly needs the user. The peer may suggest a mode change or a conclude; that is a suggestion, the main agent still decides.
+
+
 ## Tools
 
-Four MCP tools are available.
+Four MCP tools are available. Each tool description tells the main agent when to call it; the summaries below are for human readers.
 
 ### `discuss_start`
 
