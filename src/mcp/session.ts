@@ -33,12 +33,7 @@ export interface DiscussionState {
   readonly mode: DiscussionMode
   readonly createdAt: string
   readonly shouldConclude: boolean
-  readonly userFacts: string[]
-  readonly mainAgentClaims: string[]
-  readonly bridgeClaims: string[]
-  readonly agreements: string[]
-  readonly disagreements: string[]
-  readonly openQuestions: string[]
+  readonly messages: DiscussionMessage[]
   readonly nextMinimalAction: string
 }
 
@@ -88,12 +83,11 @@ export class SessionStore {
       mode: session.mode,
       createdAt: session.createdAt,
       shouldConclude: remainingRounds <= 0,
-      userFacts: [],
-      mainAgentClaims: session.messages.filter((m) => m.role === "main").map((m) => m.content),
-      bridgeClaims: session.messages.filter((m) => m.role === "opponent").map((m) => m.content),
-      agreements: [],
-      disagreements: [],
-      openQuestions: [],
+      messages: session.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        timestamp: m.timestamp,
+      })),
       nextMinimalAction:
         remainingRounds <= 0
           ? "Call discuss_conclude for a decision memo."

@@ -217,6 +217,13 @@ The memo should describe consensus, disagreements, open questions, next minimal 
 - Discussion archives are written to `.discussion-logs/`, which is gitignored by default.
 - Do not put real API keys in committed config files. Use local environment variables or private client configuration.
 
+## Known limitations
+
+- **Session is in-memory only.** Discussion sessions live in the MCP server process memory. As long as the MCP client (e.g. opencode) keeps the server subprocess alive, sessions persist across tool calls within the same session. But if the server process restarts, crashes, or the client disconnects, all active sessions are lost. There is no crash recovery or cross-restart persistence yet. Concluded discussions are still archived to `.discussion-logs/`.
+- **`discuss_state` exposes only mechanical progress.** It returns round count, remaining rounds, mode, raw message history, and whether to conclude. It does not produce structured consensus/disagreement/open-question fields — those only appear in the `discuss_conclude` decision memo.
+- **No mid-session mode switching.** The mode is chosen at `discuss_start` and persists. The peer may suggest a different mode, but switching requires starting a new session.
+- **Provider scope.** Only OpenAI-compatible providers are supported (DeepSeek, GLM, Volcengine ark). Anthropic Claude and Google Gemini need separate adapters and are not yet supported.
+
 ## Requirements
 
 - Node.js >= 20

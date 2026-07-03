@@ -277,7 +277,7 @@ server.tool(
 
 server.tool(
   "discuss_state",
-  "读取一场同侪讨论的当前状态。只返回内存中的轮次、剩余轮数、mode 和决策备忘录骨架字段；不会调用同侪 AI、文件工具或写入讨论存档。\n\n何时调用：你想在不产生新一轮对话的情况下查看当前讨论进度，判断是继续 respond 还是收束 conclude。例如用户问「讨论到哪了」、或你想确认 remainingRounds/shouldConclude。",
+  "读取一场同侪讨论的当前状态。只返回机械可靠的进度字段：轮次、剩余轮数、mode、原始对话历史、是否该收束。不调用同侪 AI、不读文件、不写存档、不做语义抽取。共识/分歧/开放问题的结构化输出只在 discuss_conclude 的决策备忘录里产生，不在 state 里。\n\n何时调用：你想在不产生新一轮对话的情况下查看当前讨论进度，判断是继续 respond 还是收束 conclude。例如用户问「讨论到哪了」、或你想确认 remainingRounds/shouldConclude。",
   {
     sessionId: z.string().describe("讨论 session ID（由 discuss_start 返回）"),
   },

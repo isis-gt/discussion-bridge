@@ -79,12 +79,7 @@ describe("SessionStore", () => {
       mode: "peer",
       createdAt: s.createdAt,
       shouldConclude: false,
-      userFacts: [],
-      mainAgentClaims: [],
-      bridgeClaims: [],
-      agreements: [],
-      disagreements: [],
-      openQuestions: [],
+      messages: [],
       nextMinimalAction: "Continue the peer discussion or call discuss_conclude when ready.",
     })
   })
@@ -94,7 +89,8 @@ describe("SessionStore", () => {
     const s = store.create("t", undefined, 2)
     store.appendMessage(s.id, "main", "hello")
     store.appendMessage(s.id, "opponent", "hi")
-    expect(store.getState(s.id)).toMatchObject({
+    const state = store.getState(s.id)
+    expect(state).toMatchObject({
       sessionId: s.id,
       topic: "t",
       round: 1,
@@ -104,14 +100,11 @@ describe("SessionStore", () => {
       projectRootConfigured: false,
       mode: "peer",
       shouldConclude: false,
-      userFacts: [],
-      mainAgentClaims: ["hello"],
-      bridgeClaims: ["hi"],
-      agreements: [],
-      disagreements: [],
-      openQuestions: [],
       nextMinimalAction: "Continue the peer discussion or call discuss_conclude when ready.",
     })
+    expect(state?.messages).toHaveLength(2)
+    expect(state?.messages[0]).toMatchObject({ role: "main", content: "hello" })
+    expect(state?.messages[1]).toMatchObject({ role: "opponent", content: "hi" })
   })
 
   it("getState marks max rounds as ready to conclude", () => {
@@ -125,9 +118,6 @@ describe("SessionStore", () => {
       remainingRounds: 0,
       messageCount: 2,
       shouldConclude: true,
-      userFacts: [],
-      mainAgentClaims: ["hello"],
-      bridgeClaims: ["hi"],
       nextMinimalAction: "Call discuss_conclude for a decision memo.",
     })
   })
