@@ -39,6 +39,21 @@ export class ProviderInvalidResponseError extends ProviderError {
 
 // ── Chat types (for tool-use loop) ────────────────────────
 
+/**
+ * OpenAI-style generic chat message model.
+ *
+ * This is NOT a universal multi-provider message format. It follows OpenAI's
+ * Chat Completions shape (role/content/toolCalls/toolCallId). Each provider is
+ * responsible for translating between this shape and its native API format.
+ *
+ * Known limitation (intentional): `content` is `string | null`, not a content
+ * blocks array. This means providers whose native format uses interleaved
+ * content blocks (e.g. Anthropic `[text, tool_use, text]`) will lose block
+ * ordering when round-tripped. For discussion-bridge's current use case
+ * (text + file tool results) this loss is acceptable. If multimodal or
+ * multi-block tool results are needed later, upgrade `content` to
+ * `string | ContentBlock[]` as a backward-compatible union.
+ */
 export interface ChatMessage {
   readonly role: "system" | "user" | "assistant" | "tool"
   readonly content: string | null
@@ -70,6 +85,16 @@ export interface ChatOptions {
   readonly tools?: readonly ToolSpec[] | undefined
   readonly temperature: number
   readonly maxTokens: number
+}
+
+/**
+ * Universal provider interface. server.ts depends only on this, not on any
+ * specific provider implementation. Each provider translates ChatOptions to
+ * its native API format and parses the response back to ChatResult.
+ */
+export interface Provider {
+  readonly name: string
+  chat(options: ChatOptions): Promise<ChatResult>
 }
 
 // ── OpenAI-compatible request/response types ──────────────
@@ -109,7 +134,7 @@ export interface OpenAICompatibleConfig {
   readonly timeoutMs?: number
 }
 
-export class OpenAICompatibleProvider {
+export class OpenAICompatibleProvider implements Provider {
   readonly name: string
   private readonly apiKey: string
   private readonly model: string
@@ -310,7 +335,9 @@ export function volcengineProvider(apiKey: string, model: string): OpenAICompati
   })
 }
 
-type ProviderFactory = (apiKey: string, model: string) => OpenAICompatibleProvider
+import { anthropicProvider } from "./anthropic.js"
+
+type ProviderFactory = (apiKey: string, model: string) => Provider
 
 const PROVIDER_CONFIGS: Readonly<
   Record<string, { factory: ProviderFactory; apiKeyEnv: string; defaultModel: string }>
@@ -326,9 +353,14 @@ const PROVIDER_CONFIGS: Readonly<
     apiKeyEnv: "VOLCENGINE_API_KEY",
     defaultModel: "kimi-k2.7-code",
   },
+  anthropic: {
+    factory: anthropicProvider,
+    apiKeyEnv: "ANTHROPIC_API_KEY",
+    defaultModel: "claude-sonnet-4-20250514",
+  },
 }
 
-export function getOpponentProvider(): OpenAICompatibleProvider {
+export function getOpponentProvider(): Provider {
   const providerName = process.env["OPPONENT_PROVIDER"] ?? "deepseek"
   const config = PROVIDER_CONFIGS[providerName]
   if (!config) {
