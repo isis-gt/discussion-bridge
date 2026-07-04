@@ -1,8 +1,9 @@
 {
   "name": "discussion-bridge",
-  "version": "0.2.0",
-  "description": "AI-to-AI technical discussion bridge — let two different LLMs discuss and challenge each other on technical decisions",
+  "version": "0.3.0",
+  "description": "Read-only peer deliberation layer for AI-assisted development",
   "type": "module",
+  "packageManager": "pnpm@9.15.9",
   "engines": {
     "node": ">=20.0.0"
   },
@@ -14,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
+    "test": "vitest run",
     "dev": "tsc --watch",
     "mcp": "node dist/mcp/server.js"
   },

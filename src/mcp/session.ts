@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { ChatMessage } from "../providers/openai-compatible.js"
 
 export type MessageRole = "main" | "opponent"
+export type DiscussionMode = "peer" | "socratic" | "adversarial"
 
 export interface DiscussionMessage {
   readonly role: MessageRole
@@ -13,20 +14,43 @@ export interface DiscussionSession {
   readonly id: string
   readonly topic: string
   readonly projectRoot: string | undefined
+  readonly mode: DiscussionMode
   readonly messages: DiscussionMessage[]
   opponentMessages: ChatMessage[]
   readonly maxRounds: number
   readonly createdAt: string
 }
 
+export interface DiscussionState {
+  readonly sessionId: string
+  readonly topic: string
+  readonly status: "active"
+  readonly round: number
+  readonly maxRounds: number
+  readonly remainingRounds: number
+  readonly messageCount: number
+  readonly projectRootConfigured: boolean
+  readonly mode: DiscussionMode
+  readonly createdAt: string
+  readonly shouldConclude: boolean
+  readonly messages: DiscussionMessage[]
+  readonly nextMinimalAction: string
+}
+
 export class SessionStore {
   private readonly sessions = new Map<string, DiscussionSession>()
 
-  create(topic: string, projectRoot?: string, maxRounds = 6): DiscussionSession {
+  create(
+    topic: string,
+    projectRoot?: string,
+    maxRounds = 6,
+    mode: DiscussionMode = "peer",
+  ): DiscussionSession {
     const session: DiscussionSession = {
       id: randomUUID(),
       topic,
       projectRoot,
+      mode,
       messages: [],
       opponentMessages: [],
       maxRounds,
@@ -38,6 +62,37 @@ export class SessionStore {
 
   get(id: string): DiscussionSession | undefined {
     return this.sessions.get(id)
+  }
+
+  getState(id: string): DiscussionState | undefined {
+    const session = this.sessions.get(id)
+    if (!session) return undefined
+
+    const round = Math.floor(session.messages.length / 2)
+    const remainingRounds = Math.max(session.maxRounds - round, 0)
+
+    return {
+      sessionId: session.id,
+      topic: session.topic,
+      status: "active",
+      round,
+      maxRounds: session.maxRounds,
+      remainingRounds,
+      messageCount: session.messages.length,
+      projectRootConfigured: Boolean(session.projectRoot),
+      mode: session.mode,
+      createdAt: session.createdAt,
+      shouldConclude: remainingRounds <= 0,
+      messages: session.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        timestamp: m.timestamp,
+      })),
+      nextMinimalAction:
+        remainingRounds <= 0
+          ? "Call discuss_conclude for a decision memo."
+          : "Continue the peer discussion or call discuss_conclude when ready.",
+    }
   }
 
   appendMessage(id: string, role: MessageRole, content: string): void {
